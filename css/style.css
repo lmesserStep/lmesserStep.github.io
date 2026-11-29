@@ -239,6 +239,12 @@ footer {
     opacity: 0.6;
 }
 
+.app-icon {
+    display: block;
+    border-radius: 22%;
+    margin-bottom: 14px;
+}
+
 .project-link {
     display: inline-block;
     font-size: 0.85rem;

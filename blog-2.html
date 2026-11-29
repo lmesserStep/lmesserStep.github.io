@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <meta name="description"
+          content="LANRanger field notes, page 2: FortiGate NAT64, 802.1X, SAML, RPKI, BGP policy, Private 5G monitoring, Docker, and shared-subnet experiments.">
+
+    <title>Blog - Page 2 | Lmesser-Labs / LANRanger</title>
+
+    <link href="https://fonts.cdnfonts.com/css/vcr-osd-mono" rel="stylesheet">
+    <link rel="stylesheet" href="./css/style.css">
+    <link rel="stylesheet" href="./css/blog.css">
+</head>
+
+<body class="blog-body">
+
+    <a class="skip-link" href="#main">Skip to stories</a>
+
+    <header>
+        <div class="logo">Lmesser-Labs/LANRanger</div>
+
+        <nav aria-label="Main navigation">
+            <a href="./index.html">Home</a>
+            <a href="./projects.html">Projects</a>
+            <a href="./ranpi.html">RANPI</a>
+            <a href="./blog.html" aria-current="page">Blog</a>
+            <a href="./products.html">Products</a>
+            <a href="./about.html">About</a>
+        </nav>
+    </header>
+
+
+    <main id="main" class="blog-page">
+
+        <div class="blog-intro">
+
+            <p class="eyebrow">LANRanger / Field notes / Page 2</p>
+
+            <h1>
+                Still the network.<br>
+                Keep following the packet.
+            </h1>
+
+            <p>
+                NAT64 that almost worked. Wireless clients authenticating three different ways.
+                SAML assertions full of groups. BGP advertisements that needed guardrails.
+                A Private 5G core that needed monitoring. And one server where all of the
+                containers were perfectly configured to start automatically, except Docker itself
+                wasn't.
+            </p>
+
+            <p>
+                Basically, more examples of why "it should work" is not a troubleshooting step.
+            </p>
+
+            <p class="editorial-note">
+                Customer names, locations, domains, and other identifying details have been removed.
+                Lab addressing and resources that belong to Lmesser-Labs may still be shown where
+                they are useful to the story.
+            </p>
+
+        </div>
+
+
+        <nav class="story-index" aria-label="Stories on this page">
+
+            <a href="#nat64">
+                <span>11 / IPv6 / NAT64</span>
+                DNS64 worked. IPv4 still didn't.
+            </a>
+
+            <a href="#wireless-auth">
+                <span>12 / Wireless / RADIUS</span>
+                One wireless stack. Three ways to authenticate.
+            </a>
+
+            <a href="#saml-groups">
+                <span>13 / SAML / FortiAuthenticator</span>
+                The assertion had every group. That's fine.
+            </a>
+
+            <a href="#rpki-bgp">
+                <span>14 / BGP / RPKI</span>
+                Please don't advertise the entire internet.
+            </a>
+
+            <a href="#p5g-monitoring">
+                <span>15 / Private 5G / Monitoring</span>
+                Stop monitoring the workaround.
+            </a>
+
+            <a href="#docker">
+                <span>16 / Homelab / Docker</span>
+                The containers were fine. Docker wasn't.
+            </a>
+
+            <a href="#shared-subnet">
+                <span>17 / Ethernet / ISP</span>
+                That unused public IP looks awfully tempting.
+            </a>
+
+        </nav>
+
+
+        <div class="blog-stories">
+
+
+            <!-- ========================================================= -->
+            <!-- 11 -->
+            <!-- ========================================================= -->
+
+            <article id="nat64" aria-labelledby="nat64-title">
+
+                <p class="eyebrow">11 / IPv6 / DNS64 / NAT64 / FortiGate</p>
+
+                <h2 id="nat64-title">DNS64 worked. IPv4 still didn't.</h2>
+
+                <p class="story-lead">
+                    I wanted an IPv6-only network in the lab to still be able to reach IPv4
+                    destinations. DNS64 immediately started doing exactly what it was supposed
+                    to do. The rest of the traffic did not.
+                </p>
+
+                <p>
+                    The FortiGate was acting as the DNS resolver for the IPv6 clients and was
+                    successfully synthesizing AAAA responses from IPv4 A records.
+                </p>
+
+                <p>
+                    For example, an IPv4 address could be returned to the client as something
+                    inside:
+                </p>
+
+                <pre><code>64:ff9b::/96</code></pre>
+
+                <p>
+                    So the client had an IPv6 destination and tried to connect.
+                </p>
+
+                <p>
+                    Nothing happened.
+                </p>
+
+                <h3>DNS64 is not NAT64</h3>
+
+                <p>
+                    This sounds obvious when written down, but it is an important distinction.
+                    DNS64 only creates the synthetic AAAA record. Something still has to receive
+                    traffic for that IPv6 prefix, extract the embedded IPv4 address, translate the
+                    packet, and send it toward the IPv4 network.
+                </p>
+
+                <p>
+                    That translator was the FortiGate.
+                </p>
+
+                <p>
+                    The first major problem was policy direction. My IPv6 network was reachable
+                    through a SIT tunnel, so there was a temptation to think about the translation
+                    in terms of that tunnel.
+                </p>
+
+                <p>
+                    But after translation, the packet is IPv4.
+                </p>
+
+                <p>
+                    The NAT64 policy therefore needed to ultimately use the real IPv4 egress path,
+                    not the IPv6 tunnel that brought the client traffic into the network.
+                </p>
+
+                <h3>Then SNAT got involved</h3>
+
+                <p>
+                    Once the policy path was fixed, debugging showed the NAT64 engine finding the
+                    correct IPv4 destination and applying SNAT.
+                </p>
+
+                <p>
+                    I eventually got the translation working with a dedicated source address and
+                    could actually watch the NAT64 session being built.
+                </p>
+
+                <p>
+                    One confusing part of FortiGate's debug output was an internal NAT64 handoff
+                    interface appearing in the flow. That interface was part of the translation
+                    process. It was not an interface I was supposed to build my firewall policy
+                    around.
+                </p>
+
+                <h3>A valid address can still be a terrible SNAT address</h3>
+
+                <p>
+                    Another test involved using addresses from a public subnet associated with the
+                    FortiGate WAN.
+                </p>
+
+                <p>
+                    One address worked. Another seemingly reasonable address did not.
+                </p>
+
+                <p>
+                    The difference was routing.
+                </p>
+
+                <p>
+                    When the translated source overlapped an address the FortiGate considered
+                    directly local to the interface, the return traffic could get handled as local
+                    traffic before it ever made it back through the reverse NAT64 session.
+                </p>
+
+                <p>
+                    The packet wasn't being dropped because NAT64 couldn't translate it.
+                    The routing decision was preventing NAT64 from seeing the reply in the first
+                    place.
+                </p>
+
+                <div class="story-takeaway">
+
+                    <strong>The takeaway</strong>
+
+                    <p>
+                        DNS64 succeeding proves almost nothing about the NAT64 data path. Verify the
+                        synthesized address, translation, IPv4 route, SNAT address, return route,
+                        and reverse translation individually.
+                    </p>
+
+                </div>
+
+            </article>
+
+
+
+            <!-- ========================================================= -->
+            <!-- 12 -->
+            <!-- ========================================================= -->
+
+            <article id="wireless-auth" aria-labelledby="wireless-auth-title">
+
+                <p class="eyebrow">12 / Wireless / 802.1X / RADIUS / MAB</p>
+
+                <h2 id="wireless-auth-title">
+                    One wireless stack. Three ways to authenticate.
+                </h2>
+
+                <p class="story-lead">
+                    I wanted to see how far I could push one wireless authentication backend instead
+                    of building a completely separate system for every type of client.
+                </p>
+
+                <p>
+                    The lab had Juniper Mist handling the wireless side and RGNETS providing the
+                    authentication and subscriber functions.
+                </p>
+
+                <p>
+                    The goal was to make all of these work:
+                </p>
+
+                <ul>
+                    <li>EAP-TLS</li>
+                    <li>PEAP</li>
+                    <li>MAC-based authentication</li>
+                </ul>
+
+                <p>
+                    They did.
+                </p>
+
+                <h3>Same infrastructure, very different clients</h3>
+
+                <p>
+                    A managed device with a certificate is a very different authentication problem
+                    from a user typing credentials, and both are very different from some embedded
+                    device that barely understands Wi-Fi.
+                </p>
+
+                <p>
+                    But from the access point's perspective, RADIUS still gives us a common
+                    decision point.
+                </p>
+
+                <p>
+                    I was able to authenticate against the local account database while also keeping
+                    visibility into the clients from the wireless side.
+                </p>
+
+                <p>
+                    The subscriber system could then apply things like traffic shaping after the
+                    authentication decision.
+                </p>
+
+                <h3>MAB is useful because some devices are dumb</h3>
+
+                <p>
+                    There are devices that are never going to do EAP-TLS. There are devices that
+                    don't even have a useful interface for entering a username and password.
+                </p>
+
+                <p>
+                    That doesn't mean the answer has to be one giant unauthenticated network.
+                </p>
+
+                <p>
+                    MAC authentication is obviously weaker than certificate authentication, but it
+                    can still be useful as one part of an access design when the limitations are
+                    understood.
+                </p>
+
+                <div class="story-takeaway">
+
+                    <strong>The takeaway</strong>
+
+                    <p>
+                        Authentication does not have to be one-size-fits-all. Use the strongest
+                        method the endpoint supports and keep the policy decision centralized.
+                    </p>
+
+                </div>
+
+            </article>
+
+
+
+            <!-- ========================================================= -->
+            <!-- 13 -->
+            <!-- ========================================================= -->
+
+            <article id="saml-groups" aria-labelledby="saml-groups-title">
+
+                <p class="eyebrow">13 / SAML / FortiAuthenticator / Identity</p>
+
+                <h2 id="saml-groups-title">
+                    The assertion had every group. That's fine.
+                </h2>
+
+                <p class="story-lead">
+                    During a SAML integration, the assertion started arriving with considerably more
+                    group membership information than the application actually cared about.
+                </p>
+
+                <p>
+                    The obvious question was whether the identity provider needed to be changed so
+                    that it only sent two specific groups.
+                </p>
+
+                <p>
+                    Not necessarily.
+                </p>
+
+                <h3>Receiving data isn't the same as using it</h3>
+
+                <p>
+                    The SAML assertion can contain multiple group values. FortiAuthenticator does
+                    not need to treat every group in that assertion as relevant to the authentication
+                    decision.
+                </p>
+
+                <p>
+                    What actually matters is the mapping and authorization logic.
+                </p>
+
+                <p>
+                    If the groups I care about are something like:
+                </p>
+
+                <pre><code>BYOD-Staff
+BYOD-Student</code></pre>
+
+                <p>
+                    then those are the values my rules need to match.
+                </p>
+
+                <p>
+                    The fact that the assertion also contains unrelated group membership does not
+                    inherently break the process.
+                </p>
+
+                <h3>Don't make the IdP do unnecessary surgery</h3>
+
+                <p>
+                    There are absolutely reasons to minimize what an identity provider sends.
+                    But troubleshooting gets messy when every system in the path is being changed
+                    at the same time.
+                </p>
+
+                <p>
+                    If FortiAuthenticator can reliably match the groups needed for the policy,
+                    receiving additional group values is not automatically a problem.
+                </p>
+
+                <div class="story-takeaway">
+
+                    <strong>The takeaway</strong>
+
+                    <p>
+                        Don't confuse "this attribute contains extra data" with "the authentication
+                        is broken." First determine which values the service actually evaluates.
+                    </p>
+
+                </div>
+
+            </article>
+
+
+
+            <!-- ========================================================= -->
+            <!-- 14 -->
+            <!-- ========================================================= -->
+
+            <article id="rpki-bgp" aria-labelledby="rpki-bgp-title">
+
+                <p class="eyebrow">14 / BGP / IPv6 / RPKI / AS402474</p>
+
+                <h2 id="rpki-bgp-title">
+                    Please don't advertise the entire internet.
+                </h2>
+
+                <p class="story-lead">
+                    Getting an ASN and an IPv6 allocation is fun right up until the part where I am
+                    now responsible for making sure my router doesn't advertise something stupid.
+                </p>
+
+                <p>
+                    My lab allocation is:
+                </p>
+
+                <pre><code>2602:F3DF::/40</code></pre>
+
+                <p>
+                    and I announce it from:
+                </p>
+
+                <pre><code>AS402474</code></pre>
+
+                <p>
+                    That meant the outbound policy needed to be extremely boring.
+                </p>
+
+                <h3>Only this prefix leaves</h3>
+
+                <p>
+                    On FRRouting, the basic idea was to explicitly match my prefix and only permit
+                    that route toward the upstream BGP neighbor.
+                </p>
+
+                <pre><code>ipv6 prefix-list MY-PREFIX seq 5 permit 2602:f3df::/40
+
+route-map OUT permit 10
+ match ipv6 address prefix-list MY-PREFIX</code></pre>
+
+                <p>
+                    There should never be any ambiguity about which prefixes a lab router is allowed
+                    to advertise to the internet.
+                </p>
+
+                <p>
+                    If I accidentally learn a route internally, redistribute something I shouldn't,
+                    or add another routing protocol later, the export policy should still stop that
+                    route from leaving.
+                </p>
+
+                <h3>Then authorize the announcement</h3>
+
+                <p>
+                    I also enabled ARIN Hosted RPKI and worked through creating authorization for
+                    the prefix to originate from my ASN.
+                </p>
+
+                <p>
+                    RPKI doesn't magically make BGP secure, but it gives networks performing Route
+                    Origin Validation a cryptographic way to determine whether an ASN is authorized
+                    to originate a prefix.
+                </p>
+
+                <p>
+                    That means my routing configuration and the public routing authorization should
+                    agree with each other.
+                </p>
+
+                <h3>BGP is trusting by design</h3>
+
+                <p>
+                    The thing I like about running my own ASN is that a lot of concepts that sound
+                    academic become very real.
+                </p>
+
+                <p>
+                    A typo in a static route is annoying.
+                </p>
+
+                <p>
+                    A typo in a BGP export policy can become somebody else's problem.
+                </p>
+
+                <div class="story-takeaway">
+
+                    <strong>The takeaway</strong>
+
+                    <p>
+                        Filter outbound BGP advertisements like the configuration is eventually
+                        going to be wrong, because eventually somebody will make it wrong.
+                    </p>
+
+                </div>
+
+            </article>
+
+
+
+            <!-- ========================================================= -->
+            <!-- 15 -->
+            <!-- ========================================================= -->
+
+            <article id="p5g-monitoring" aria-labelledby="p5g-monitoring-title">
+
+                <p class="eyebrow">15 / Private 5G / API / LogicMonitor</p>
+
+                <h2 id="p5g-monitoring-title">
+                    Stop monitoring the workaround.
+                </h2>
+
+                <p class="story-lead">
+                    While working on monitoring for a Private 5G core, I initially accessed its API
+                    through a temporary NAT rule because my workstation couldn't directly route to
+                    the management interface.
+                </p>
+
+                <p>
+                    That gave me an API endpoint that looked something like:
+                </p>
+
+                <pre><code>https://management-address:45/api/...</code></pre>
+
+                <p>
+                    Port 45 wasn't special.
+                </p>
+
+                <p>
+                    It wasn't an Athonet port. It wasn't a management API requirement.
+                    It was just the outside port I happened to use for DNAT.
+                </p>
+
+                <h3>The monitoring collector had a better path</h3>
+
+                <p>
+                    When it was time to add the core to LogicMonitor, the collector could route
+                    directly to the management network.
+                </p>
+
+                <p>
+                    That meant there was absolutely no reason for the production monitoring
+                    configuration to inherit my workstation workaround.
+                </p>
+
+                <p>
+                    The collector could use normal HTTP/HTTPS connectivity directly to the
+                    management interface.
+                </p>
+
+                <h3>Temporary access methods have a habit of becoming architecture</h3>
+
+                <p>
+                    This happens all the time.
+                </p>
+
+                <p>
+                    Someone creates a NAT rule, SSH tunnel, proxy, static host entry, or temporary
+                    route to get through initial testing. Six months later somebody finds the
+                    configuration and assumes that strange dependency is part of the application.
+                </p>
+
+                <p>
+                    It usually isn't.
+                </p>
+
+                <p>
+                    Once direct reachability existed, the 5G core was added to monitoring over the
+                    actual management path rather than preserving the temporary translation.
+                </p>
+
+                <div class="story-takeaway">
+
+                    <strong>The takeaway</strong>
+
+                    <p>
+                        Document the difference between "this is how I reached it during testing"
+                        and "this is how the system is actually supposed to communicate."
+                    </p>
+
+                </div>
+
+            </article>
+
+
+
+            <!-- ========================================================= -->
+            <!-- 16 -->
+            <!-- ========================================================= -->
+
+            <article id="docker" aria-labelledby="docker-title">
+
+                <p class="eyebrow">16 / Homelab / Linux / Docker</p>
+
+                <h2 id="docker-title">
+                    The containers were fine. Docker wasn't.
+                </h2>
+
+                <p class="story-lead">
+                    After rebooting one of my lab hosts, an EcoFlow monitoring stack didn't come
+                    back online.
+                </p>
+
+                <p>
+                    The containers already had restart policies configured, so the obvious question
+                    was why Docker wasn't restarting them.
+                </p>
+
+                <p>
+                    Turns out Docker wasn't restarting them because Docker wasn't running.
+                </p>
+
+                <h3>Automation requires the thing doing the automating</h3>
+
+                <p>
+                    The container configuration was fine. The actual Docker daemon simply wasn't
+                    enabled to start automatically with the host.
+                </p>
+
+                <p>
+                    The fix was basically:
+                </p>
+
+                <pre><code>systemctl enable --now docker</code></pre>
+
+                <p>
+                    Docker started, the containers' existing restart policies did their job, and
+                    the stack came back.
+                </p>
+
+                <p>
+                    It is almost annoyingly simple once the actual failure is obvious.
+                </p>
+
+                <h3>Check one layer lower</h3>
+
+                <p>
+                    I could have spent time tearing apart Compose files, container logs, network
+                    configuration, environment variables, or application configuration.
+                </p>
+
+                <p>
+                    None of that matters if the container runtime itself is stopped.
+                </p>
+
+                <div class="story-takeaway">
+
+                    <strong>The takeaway</strong>
+
+                    <p>
+                        When every application on a platform fails at exactly the same time, check
+                        the platform before troubleshooting each application individually.
+                    </p>
+
+                </div>
+
+            </article>
+
+
+
+            <!-- ========================================================= -->
+            <!-- 17 -->
+            <!-- ========================================================= -->
+
+            <article id="shared-subnet" aria-labelledby="shared-subnet-title">
+
+                <p class="eyebrow">17 / Ethernet / ISP / ARP</p>
+
+                <h2 id="shared-subnet-title">
+                    That unused public IP looks awfully tempting.
+                </h2>
+
+                <p class="story-lead">
+                    One of my ISP lab experiments started with a question that sounds stupid until
+                    you actually think through Ethernet: what stops a customer from configuring a
+                    different unused public IP from the shared subnet?
+                </p>
+
+                <p>
+                    Suppose multiple customers exist inside the same public IPv4 /24 and DHCP normally
+                    assigns each customer an address.
+                </p>
+
+                <p>
+                    DHCP handing a client one address does not magically prevent the client from
+                    manually configuring another one.
+                </p>
+
+                <h3>Routing isn't even the interesting part</h3>
+
+                <p>
+                    If the replacement address is inside the same Layer 2 subnet, the gateway already
+                    considers it directly connected.
+                </p>
+
+                <p>
+                    The client can configure the address and answer ARP for it.
+                </p>
+
+                <p>
+                    If nothing else in the access network validates the relationship between the
+                    subscriber, switch port, MAC address, and assigned IP, the network may have no
+                    reason to know that the client shouldn't be using that address.
+                </p>
+
+                <h3>DHCP isn't enforcement</h3>
+
+                <p>
+                    This is the part that interested me.
+                </p>
+
+                <p>
+                    DHCP is excellent at assigning addresses. It is not, by itself, an access-control
+                    mechanism that cryptographically binds that address to the endpoint forever.
+                </p>
+
+                <p>
+                    Depending on the access architecture, protections can include DHCP snooping,
+                    source validation, Dynamic ARP Inspection, subscriber isolation, IP/MAC binding,
+                    or simply giving subscribers routed address space instead of placing everyone
+                    together on one giant Layer 2 segment.
+                </p>
+
+                <p>
+                    There are plenty of legitimate designs involving shared subnets. The point is
+                    that the security properties have to come from somewhere else.
+                </p>
+
+                <h3>The lab question became the interesting part</h3>
+
+                <p>
+                    I originally approached this from the perspective of preventing customers from
+                    stealing public addresses.
+                </p>
+
+                <p>
+                    It turned into a much better demonstration of how ARP, DHCP, Ethernet, and
+                    routing actually interact.
+                </p>
+
+                <div class="story-takeaway">
+
+                    <strong>The takeaway</strong>
+
+                    <p>
+                        An IP address being assigned by DHCP does not mean the Layer 2 network
+                        enforces ownership of that address.
+                    </p>
+
+                </div>
+
+            </article>
+
+
+        </div>
+
+
+        <!-- ============================================================= -->
+        <!-- PAGINATION -->
+        <!-- ============================================================= -->
+
+        <nav class="blog-pagination" aria-label="Blog pagination">
+
+            <a class="story-source" href="./blog.html">
+                &larr; Page 1
+            </a>
+
+            <span>Page 2</span>
+
+        </nav>
+
+
+        <div class="blog-end">
+
+            <p>
+                More packet captures, authentication problems, routing experiments,
+                radios, and things that absolutely worked yesterday.
+            </p>
+
+            <a class="cta" href="./projects.html">
+                Explore the lab
+            </a>
+
+            <a class="story-source" href="#main">
+                Back to top &uarr;
+            </a>
+
+        </div>
+
+    </main>
+
+
+    <footer>
+        &copy; 2026 Lmesser-Labs. All rights reserved.
+    </footer>
+
+</body>
+</html>
